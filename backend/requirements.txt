@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+tensorflow-cpu
+numpy
+supabase
+pydantic
+python-multipart
+httpx 
+fastembed
+ollama

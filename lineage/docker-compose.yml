@@ -1,0 +1,38 @@
+version: "3.8"
+
+services:
+  marquez-api:
+    image: marquezproject/marquez:latest
+    container_name: marquez-api
+    ports:
+      - "5000:5000"   
+      - "5001:5001"   
+    environment:
+      MARQUEZ_CONFIG: /app/config/marquez.yml
+      JAVA_OPTS: "-Xmx512m"
+    volumes:
+      - ./marquez.yml:/app/config/marquez.yml:ro   
+    restart: unless-stopped
+    networks:
+      - engimind-net
+
+  marquez-web:
+    image: marquezproject/marquez-web:latest  
+    container_name: marquez-web
+    ports:
+      - "3000:3000"   
+    environment:
+      REACT_APP_MARQUEZ_API_URL: http://marquez-api:5000
+      REACT_APP_ADVANCED_SEARCH: "false"
+      MARQUEZ_HOST: 0.0.0.0
+      MARQUEZ_PORT: 3000
+      WEB_PORT: 3000
+    depends_on:
+      - marquez-api
+    restart: unless-stopped
+    networks:
+      - engimind-net
+
+networks:
+  engimind-net:
+    external: true

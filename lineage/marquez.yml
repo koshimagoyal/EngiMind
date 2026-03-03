@@ -1,0 +1,12 @@
+# marquez.yml - Correct Dropwizard-compatible config for DB
+db:
+  url: jdbc:postgresql://supabase-db:5432/marquez
+  user: marquez
+  password: marquez
+  # Optional tuning (recommended for production)
+  driverClass: org.postgresql.Driver
+  properties:
+    charSet: UTF-8
+  maxSize: 20          # Adjust pool size as needed
+  minSize: 5
+  initialSize: 5

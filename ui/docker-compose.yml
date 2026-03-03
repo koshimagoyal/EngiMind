@@ -1,0 +1,24 @@
+version: "3.8"
+
+services:
+  ui:
+    container_name: engimind-ui
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    volumes:
+      - .:/app
+      - /app/node_modules
+    env_file:
+      - .env
+    environment:
+      - CHOKIDAR_USEPOLLING=true
+    restart: unless-stopped
+    networks:
+      - engimind-net                             
+
+networks:
+  engimind-net:
+    external: true 

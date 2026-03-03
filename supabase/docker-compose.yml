@@ -1,0 +1,187 @@
+version: "3.8"
+
+services:
+  db:
+    container_name: supabase-db
+    image: supabase/postgres:17.6.1.091  # check https://hub.docker.com/r/supabase/postgres/tags for newer
+    restart: unless-stopped
+    ports:
+      - "5432:5432"  # remove in prod
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./init-custom.sql:/docker-entrypoint-initdb.d/zzz-all-custom.sql:ro
+      - ./migrations/001_create_documents.sql:/docker-entrypoint-initdb.d/zzz_001_create_documents.sql:ro
+      - ./migrations/002_uploaded_documents.sql:/docker-entrypoint-initdb.d/zzz_002_uploaded_documents.sql:ro
+      - ./migrations/003_setup_profiles.sql:/docker-entrypoint-initdb.d/zzz_003_setup_profiles.sql:ro
+      - ./migrations/004_storage_rls.sql:/docker-entrypoint-initdb.d/zzz_004_storage_rls.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - engimind-net 
+
+  rest:  
+    container_name: supabase-rest
+    image: postgrest/postgrest:latest
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      PGRST_DB_URI: postgres://authenticator:postgres@db:5432/postgres
+      PGRST_DB_SCHEMAS: public, graphql_public, storage, supabase_functions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      PGRST_LOG_LEVEL: info
+      PGRST_SERVER_PROXY_URI: http://localhost:8000
+    networks:
+      - engimind-net 
+
+  auth:
+    container_name: supabase-auth
+    image: supabase/gotrue:v2.188.0-rc.3
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:postgres@db:5432/postgres?sslmode=disable
+      GOTRUE_SITE_URL: http://localhost:8000
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_MAILER_AUTOCONFIRM: "true"          # ← change to true (auto-confirms on signup)
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_DISABLE_SIGNUP: "false"
+      API_EXTERNAL_URL: http://localhost:8000
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+    networks:
+      - engimind-net 
+
+  realtime:
+    container_name: supabase-realtime
+    image: supabase/realtime:latest
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      PORT: 4000
+      HOSTNAME: 0.0.0.0
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: supabase_admin
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: postgres
+      DB_AFTER_CONNECT_QUERY: 'SET search_path TO _realtime'
+      DB_ENC_KEY: supabaserealtime
+      API_JWT_SECRET: ${JWT_SECRET}
+      METRICS_JWT_SECRET: ${METRICS_JWT_SECRET}
+      SECRET_KEY_BASE:  ${JWT_SECRET}
+      ERL_AFLAGS: "-proto_dist inet_tcp"
+      RLIMIT_NOFILE: 10000
+      API_EXTERNAL_URL: http://localhost:8000
+      APP_NAME: realtime
+    networks:
+      - engimind-net 
+
+  storage:
+    container_name: supabase-storage
+    image: supabase/storage-api:latest
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      ANON_KEY: ${ANON_KEY}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+      PGRST_JWT_SECRET:  ${JWT_SECRET}
+      DATABASE_URL: postgres://supabase_storage_admin:postgres@db:5432/postgres
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      STORAGE_BACKEND: file
+      TENANT_ID: stub
+      REGION: stub
+      GLOBAL_S3_BUCKET: stub
+      FILE_SIZE_LIMIT: 52428800
+    volumes:
+      - storage-data:/var/lib/storage
+    networks:
+      - engimind-net 
+
+  meta:  # pg-meta for schema management in Studio
+    container_name: supabase-meta
+    image: supabase/postgres-meta:v0.96.0
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      PG_META_DB_HOST: db
+      PG_META_DB_PORT: 5432
+      PG_META_DB_PASSWORD: postgres
+    networks:
+      - engimind-net 
+
+  studio:
+    container_name: supabase-studio
+    image: supabase/studio:latest
+    depends_on:
+      - kong
+      - meta
+    restart: unless-stopped
+    environment:
+      STUDIO_PG_META_URL: http://meta:8080
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SUPABASE_URL: http://kong:8000
+      SUPABASE_PUBLIC_URL: ${API_EXTERNAL_URL:-http://localhost:8000}
+      SUPABASE_ANON_KEY: ${ANON_KEY}
+      SUPABASE_SERVICE_KEY: ${SERVICE_ROLE_KEY}
+      DEFAULT_ORGANIZATION_NAME: Default Org
+      DEFAULT_PROJECT_NAME: Local Project
+      STUDIO_DEFAULT_ORGANIZATION: Default Org
+      SNIPPETS_MANAGEMENT_FOLDER: /var/lib/supabase/snippets
+    networks:
+      - engimind-net 
+
+  kong:
+    container_name: supabase-kong
+    image: kong:latest
+    restart: unless-stopped
+    depends_on:
+      - db
+      - auth
+      - rest
+      - realtime
+      - storage
+      - meta
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong.yml
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_LISTEN: "off"
+    ports:
+      - "8000:8000"   # main access point
+      - "8001:8001"   # admin API (optional)
+    volumes:
+      - ./kong.yml:/kong.yml:ro
+      - kong-prefix:/var/run/kong
+    networks:
+      - engimind-net 
+
+volumes:
+  db-data:
+  storage-data:
+  kong-prefix:                            
+
+networks:
+  engimind-net:
+    external: true 

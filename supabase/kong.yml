@@ -1,0 +1,127 @@
+_format_version: "3.0"  # newer Kong format is preferred in recent versions
+_transform: true
+
+consumers:
+  - username: anon
+    keyauth_credentials:
+      - key: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzcyNDQ1MTM3LCJleHAiOjIwODc4MDUxMzd9.GujzJplROOg_bH6luP_WEnuKt0wNICeugwLk2TqSgK4
+  - username: service_role
+    keyauth_credentials:
+      - key: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwiaXNzIjoic3VwYWJhc2UiLCJpYXQiOjE3NzI0NDUxMzcsImV4cCI6MjA4NzgwNTEzN30.BzUz4v5yw7R1-OR6ux1z5t6oFeY9DLisYTJt4t9qGGY
+  - username: DASHBOARD
+
+acls:
+  - consumer: anon
+    group: anon
+  - consumer: service_role
+    group: service_role
+
+basicauth_credentials:
+  - consumer: DASHBOARD
+    username: "admin"                  # ← hardcode this
+    password: "strongpass123"
+
+plugins:
+  - name: cors
+    config:
+      origins:
+        - "*"
+
+services:
+  - name: auth
+    url: http://auth:8081/
+    routes:
+      - name: auth-all
+        paths:
+          - /auth/v1/
+        strip_path: true
+    plugins:
+      - name: key-auth
+        config: { hide_credentials: false }
+      - name: acl
+        config:
+          allow:
+            - anon
+            - authenticated
+            - service_role
+
+  - name: rest
+    url: http://rest:3000/
+    routes:
+      - name: rest-all
+        paths:
+          - /rest/v1/
+        strip_path: true
+    plugins:
+      - name: key-auth
+        config: { hide_credentials: true }
+      - name: acl
+        config:
+          allow:
+            - anon
+            - authenticated
+            - service_role
+
+  - name: realtime-ws
+    url: http://realtime:4000
+    routes:
+      - name: realtime-ws
+        paths:
+          - /realtime/v1/
+        strip_path: true
+    plugins:
+      - name: key-auth
+        config:
+          hide_credentials: false
+      - name: acl
+        config:
+          allow:
+            - anon
+            - authenticated
+            - service_role
+
+  - name: storage
+    url: http://storage:5000/
+    routes:
+      - name: storage-all
+        paths:
+          - /storage/v1/
+        strip_path: true
+    # no key-auth → storage handles its own
+
+  - name: meta
+    url: http://meta:8080/
+    routes:
+      - name: meta-all
+        paths:
+          - /pg/
+        strip_path: true
+    plugins:
+      - name: key-auth
+        config: { hide_credentials: false }
+      - name: acl
+        config: { allow: [service_role] }
+
+  - name: studio-dashboard
+    url: http://studio:3000/
+    routes:
+      - name: dashboard-catchall
+        paths:
+          - /
+        strip_path: true
+    plugins:
+      - name: basic-auth
+        config: { hide_credentials: true }
+
+  # Optional: block /api/mcp or add ip-restriction for local dev
+  - name: mcp-block
+    url: http://studio:3000/api/mcp
+    routes:
+      - name: mcp-block-route
+        paths:
+          - /api/mcp
+    plugins:
+      - name: request-termination
+        config:
+          status_code: 403
+          message: "Forbidden"

@@ -1,0 +1,18 @@
+version: "3.8"
+
+services: 
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: engimind_backend
+    ports:
+      - "7500:8000"
+    environment:
+      - MODEL_DIR=/app/models
+    networks:
+      - engimind-net                         
+
+networks:
+  engimind-net:
+    external: true 
